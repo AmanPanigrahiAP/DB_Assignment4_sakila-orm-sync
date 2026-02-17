@@ -3,11 +3,9 @@ from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
 
-# --- DIMENSIONS ---
-
 class DimDate(Base):
     __tablename__ = 'dim_date'
-    date_key = Column(Integer, primary_key=True)  # Format: YYYYMMDD
+    date_key = Column(Integer, primary_key=True) 
     date = Column(Date)
     year = Column(Integer)
     quarter = Column(Integer)
@@ -18,8 +16,8 @@ class DimDate(Base):
 
 class DimFilm(Base):
     __tablename__ = 'dim_film'
-    film_key = Column(Integer, primary_key=True, autoincrement=True) # Surrogate Key
-    film_id = Column(Integer)  # Natural Key
+    film_key = Column(Integer, primary_key=True, autoincrement=True) 
+    film_id = Column(Integer)  
     title = Column(String)
     rating = Column(String)
     length = Column(Integer)
@@ -61,8 +59,6 @@ class DimCustomer(Base):
     country = Column(String)
     last_update = Column(DateTime)
 
-# --- BRIDGES (Many-to-Many) ---
-
 class BridgeFilmActor(Base):
     __tablename__ = 'bridge_film_actor'
     film_key = Column(Integer, ForeignKey('dim_film.film_key'), primary_key=True)
@@ -72,8 +68,6 @@ class BridgeFilmCategory(Base):
     __tablename__ = 'bridge_film_category'
     film_key = Column(Integer, ForeignKey('dim_film.film_key'), primary_key=True)
     category_key = Column(Integer, ForeignKey('dim_category.category_key'), primary_key=True)
-
-# --- FACTS ---
 
 class FactRental(Base):
     __tablename__ = 'fact_rental'
@@ -96,8 +90,6 @@ class FactPayment(Base):
     store_key = Column(Integer, ForeignKey('dim_store.store_key'))
     staff_id = Column(Integer)
     amount = Column(Float)
-
-# --- UTILITY ---
 
 class SyncState(Base):
     __tablename__ = 'sync_state'

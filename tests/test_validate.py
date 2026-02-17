@@ -8,8 +8,6 @@ def test_validate_consistency():
     runner = CliRunner()
     src = SourceSession()
     tgt = TargetSession()
-
-    # Get counts from both
     src_count = src.query(Rental).count()
     tgt_count = tgt.query(FactRental).count()
 

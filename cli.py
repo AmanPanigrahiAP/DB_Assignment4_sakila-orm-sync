@@ -1,5 +1,5 @@
 import click
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from sqlalchemy import func
 from db.session import SourceSession, TargetSession, target_engine
 from db.source_models import (
@@ -17,14 +17,12 @@ def cli():
 
 @cli.command()
 def init():
-    """Init — Set up the analytics database and dim_date."""
     Base.metadata.create_all(target_engine)
     session = TargetSession()
     
-    # Populate DimDate (Sakila data is mostly 2005-2006)
     if not session.query(DimDate).first():
         start_date = date(2005, 1, 1)
-        for i in range(1000): # Covers ~3 years
+        for i in range(1000):
             d = start_date + timedelta(days=i)
             session.add(DimDate(
                 date_key=int(d.strftime('%Y%m%d')),
@@ -33,7 +31,6 @@ def init():
                 day_of_week=d.weekday(), is_weekend=(d.weekday() >= 5)
             ))
     
-    # Initialize Sync State
     tables = ['dim_film', 'dim_actor', 'dim_customer', 'fact_rental', 'fact_payment']
     for t in tables:
         if not session.query(SyncState).filter_by(table_name=t).first():
@@ -44,16 +41,23 @@ def init():
 
 @cli.command()
 def full_load():
-    """Full-load — Load all source data with transformations."""
     src = SourceSession()
     tgt = TargetSession()
     
     try:
-        # 1. DimFilm
+        tgt.query(FactRental).delete()
+        tgt.query(DimCustomer).delete()
+        tgt.query(DimFilm).delete()
+
         for f in src.query(Film).all():
-            tgt.add(DimFilm(film_id=f.film_id, title=f.title, rating=f.rating, length=f.length, last_update=f.last_update))
+            tgt.add(DimFilm(
+                film_id=f.film_id, 
+                title=f.title, 
+                rating=f.rating, 
+                length=f.length, 
+                last_update=f.last_update
+            ))
         
-        # 2. DimCustomer (Joining Address -> City -> Country)
         customers = src.query(Customer, Address, City, Country).\
             join(Address, Customer.address_id == Address.address_id).\
             join(City, Address.city_id == City.city_id).\
@@ -61,18 +65,20 @@ def full_load():
         
         for cust, addr, city, ctry in customers:
             tgt.add(DimCustomer(
-                customer_id=cust.customer_id, first_name=cust.first_name, 
-                last_name=cust.last_name, active=cust.active,
-                city=city.city, country=ctry.country, last_update=cust.last_update
+                customer_id=cust.customer_id, 
+                first_name=cust.first_name, 
+                last_name=cust.last_name, 
+                active=cust.active,
+                city=city.city, 
+                country=ctry.country, 
+                last_update=cust.last_update
             ))
 
-        # 3. FactRental
         for r in src.query(Rental).all():
             tgt.add(FactRental(
                 rental_id=r.rental_id,
                 date_key_rented=int(r.rental_date.strftime('%Y%m%d')),
-                customer_key=r.customer_id, # Simplified mapping
-                last_update=r.last_update
+                customer_key=r.customer_id
             ))
 
         tgt.commit()
@@ -83,40 +89,45 @@ def full_load():
 
 @cli.command()
 def incremental():
-    """Incremental — Load only new or changed data."""
     src = SourceSession()
-    tgt = TargetSession()
-    
-    # Get last sync for Films
+    tgt = TargetSession()  
     state = tgt.query(SyncState).filter_by(table_name='dim_film').first()
-    
-    # Query changes
+    current_sync_time = datetime.now(timezone.utc).replace(tzinfo=None)   
     updates = src.query(Film).filter(Film.last_update > state.last_sync_timestamp).all()
     
     for f in updates:
         existing = tgt.query(DimFilm).filter_by(film_id=f.film_id).first()
         if existing:
-            existing.title = f.title # Update existing
+            existing.title = f.title
+            existing.rating = f.rating
+            existing.length = f.length
             existing.last_update = f.last_update
         else:
-            tgt.add(DimFilm(film_id=f.film_id, title=f.title)) # Insert new
+            tgt.add(DimFilm(
+                film_id=f.film_id, 
+                title=f.title, 
+                rating=f.rating, 
+                length=f.length, 
+                last_update=f.last_update
+            ))
             
-    state.last_sync_timestamp = datetime.utcnow()
+    state.last_sync_timestamp = current_sync_time
     tgt.commit()
     click.echo("Incremental sync completed successfully.")
 
 @cli.command()
 @click.option('--days', default=30)
 def validate(days):
-    """Validate — Verify data consistency."""
     src = SourceSession()
     tgt = TargetSession()
+    cutoff = datetime.now() - timedelta(days=days)
     
-    s_count = src.query(Rental).count()
-    t_count = tgt.query(FactRental).count()
+    s_count = src.query(Rental).filter(Rental.rental_date >= cutoff).count()
+    t_count = tgt.query(FactRental).join(DimDate, FactRental.date_key_rented == DimDate.date_key)\
+                 .filter(DimDate.date >= cutoff.date()).count()
     
     if s_count == t_count:
-        click.echo(f"Validation passed for the last {days} days.")
+        click.echo(f"Validation passed for the last {days} days. (Count: {t_count})")
     else:
         click.echo(f"Mismatch! Source: {s_count}, Target: {t_count}")
 
